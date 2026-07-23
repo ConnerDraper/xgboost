@@ -1,4 +1,4 @@
-"""AlphaModel protocol: the only thing walkforward and experiments depend on."""
+"""AlphaModel protocol: the only thing walkforward and the workers depend on."""
 
 from typing import Protocol, Self
 

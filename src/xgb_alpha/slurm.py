@@ -13,7 +13,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import BYU_EMAIL, SlurmConfig
+from .config import BYU_EMAIL, DATA_ROOT, DATABASE, SlurmConfig
 
 
 @dataclass(frozen=True)
@@ -47,9 +47,15 @@ def generate_sbatch(job: SlurmJob) -> str:
     if job.dependency is not None:
         # afterok on an array job id waits for ALL of its tasks to succeed.
         lines.append(f"#SBATCH --dependency=afterok:{job.dependency}")
+        # Without this, a failed parent leaves this job pending forever.
+        lines.append("#SBATCH --kill-on-invalid-dep=yes")
     lines += [
         "",
-        "export MPLBACKEND=Agg",  # compute nodes are headless
+        "export MPLBACKEND=Agg",   # compute nodes are headless
+        "export PYTHONUNBUFFERED=1",  # keep prints even if the task is killed
+        # sf_quant data env for every process, including spawned Ray workers
+        f"export ROOT={DATA_ROOT}",
+        f"export DATABASE={DATABASE}",
         f"srun {job.command}",
         "",
     ]

@@ -18,4 +18,4 @@ def _compute(universe: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-SIGNAL = Signal(name=NAME, compute=_compute)
+SIGNAL = Signal(name=NAME, compute=_compute, direction=-1)

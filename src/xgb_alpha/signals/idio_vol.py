@@ -1,8 +1,8 @@
 """Idiosyncratic volatility: rolling 3-month standard deviation of BARRA
 daily specific (residual) returns.
 
-Raw value — the low-volatility anomaly implies a negative IC, which the
-Grinold fit and XGBoost both learn from data.
+Raw value — the low-volatility anomaly implies a negative IC, which the linear
+and XGBoost models both learn from data.
 """
 
 import polars as pl
@@ -19,4 +19,4 @@ def _compute(universe: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-SIGNAL = Signal(name=NAME, compute=_compute)
+SIGNAL = Signal(name=NAME, compute=_compute, direction=-1)

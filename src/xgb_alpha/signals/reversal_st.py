@@ -1,7 +1,7 @@
-"""Short-term reversal: negative of the trailing one-month return.
+"""Short-term reversal: trailing one-month return.
 
-Negated so higher = expected bounce-back, matching the reversal premium.
 Controls for liquidity and microstructure noise under daily rebalancing.
+Stored positive; direction=-1 flips it, matching the reversal premium.
 """
 
 import polars as pl
@@ -13,9 +13,7 @@ NAME = "reversal_st"
 
 
 def _compute(universe: pl.DataFrame) -> pl.DataFrame:
-    return asset_momentum(
-        universe, "return", window=ONE_MONTH, skip=0, name=NAME
-    ).with_columns(pl.col(NAME).neg())
+    return asset_momentum(universe, "return", window=ONE_MONTH, skip=0, name=NAME)
 
 
-SIGNAL = Signal(name=NAME, compute=_compute)
+SIGNAL = Signal(name=NAME, compute=_compute, direction=-1)

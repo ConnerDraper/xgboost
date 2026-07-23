@@ -1,0 +1,183 @@
+# xgb-alpha run parameters.
+#
+# Every tunable knob lives here; config.py only defines their types and reads
+# this file. Edit here, not in Python. `uv run xgb-alpha submit --dry-run` is
+# the cheapest way to confirm a change parses (it reads no data).
+
+[environment]
+# sf_quant data environment (supercomputer paths) and the SLURM notification
+# address.
+data_root = "/home/connerd4"
+database  = "research"
+email     = "connerd4@byu.edu"
+
+
+[data]
+# TOML dates are native — do not quote them.
+start = 2010-01-01
+end   = 2024-12-31
+
+
+[features]
+# horizon_days = 1 is a next-day target. purge_days below must be >= this.
+horizon_days = 1
+# Cross-sectional z-scores are clipped to +/- this many sigma, then
+# re-standardized. Applied to the signals and, if enabled, the target.
+winsor_sigma = 3.0
+# Standardize the forward return across assets within each date. Makes alpha a
+# score rather than an expected return, stops high-volatility years dominating
+# squared-error loss, and puts the XGBoost regularization constants on an
+# interpretable scale.
+zscore_target = true
+
+
+[walkforward]
+train_years      = 5
+validation_years = 1
+test_years       = 1
+# Trading days dropped from the tail of each train/validation window so
+# forward-looking labels cannot overlap the next window. Must be >=
+# features.horizon_days.
+purge_days = 5
+
+
+[backtest]
+# gamma is the initial risk-aversion seed. With target_active_risk set, gamma is
+# calibrated per date to hit that annualized active risk, so every model runs at
+# the same risk level and Sharpes are comparable no matter how each one scales
+# its alpha. Comment out target_active_risk to use the fixed gamma instead.
+gamma              = 100.0
+target_active_risk = 0.05
+
+
+[sample_weights]
+# Exponential recency decay of training rows, in trading days. Over the 5-year
+# (1260 trading day) training window:
+#
+#   252  (1y)  ESS 54% of nominal, oldest day weighted 0.031 vs newest
+#   504  (2y)  ESS 81%,            oldest 0.177   <- default
+#   756  (3y)  ESS 90%,            oldest 0.315
+#   1260 (5y)  ESS 96%,            oldest 0.500
+#
+# 504 buys meaningful adaptivity for 19% of the effective sample. Below 252 a
+# 5-year window collapses into roughly a 1-year one, which is reckless for
+# signals whose rank IC is ~0.02. Comment out for equal weighting.
+half_life_days = 504
+
+
+# ── Baseline ─────────────────────────────────────────────────────────────────
+[equal_weight]
+# The fund's assumed information coefficient, applied to every signal and every
+# stock: alpha_{s,i} = ic * specific_risk_i * z_{s,i}, then averaged over the
+# signals. Nothing is fitted.
+#
+# Note what this value does and does not buy. One shared ic and the 1/N of the
+# mean are both global constants, and the backtest recalibrates gamma per date
+# to a fixed active risk, so neither reaches the portfolio — changing 0.05 to
+# 0.5 produces the identical book. What the formula actually contributes over a
+# plain z-score average is the per-name multiply by specific risk. The ic only
+# starts to matter if signals are ever given distinct ICs.
+ic = 0.05
+
+
+# ── Linear ───────────────────────────────────────────────────────────────────
+[linear]
+# Ridge for the `linear_reg` variant, as a fraction of total training weight —
+# a literal lambda is inert against a gram summed over ~3.8M rows, the same trap
+# documented under [xgb] below. Because the features are z-scored, each gram
+# diagonal sits near that same total, so this reads directly as a shrinkage
+# factor of about 1 / (1 + ridge_frac): 1.0 halves the coefficients, 4.0 cuts
+# them to a fifth. The plain `linear` entry ignores this and fits unshrunk OLS.
+ridge_frac = 1.0
+
+
+# ── XGBoost ──────────────────────────────────────────────────────────────────
+# Heavily regularized: daily cross-sectional return prediction has a rank IC of
+# maybe 0.02, so nearly all apparent structure is noise.
+#
+# Ordered by how much each actually binds at ~3.8M training rows:
+#   1. max_depth      caps interaction order; the dominant lever
+#   2. learning_rate + early_stopping_rounds against a held-out validation year;
+#      the real regularizer, and where the tree count is decided
+#   3. subsample / colsample_*  decorrelate trees
+#   4. min_child_weight, reg_lambda  see [xgb] below
+[xgb.params]
+objective            = "reg:squarederror"
+tree_method          = "hist"
+max_depth            = 3
+learning_rate        = 0.01
+n_estimators         = 5000
+subsample            = 0.5
+colsample_bytree     = 0.5
+colsample_bylevel    = 0.7
+# Deliberately 0. Both are absolute thresholds in the same sum-over-leaf units
+# as reg_lambda. With a z-scored target the leaf values land around 0.01-0.05,
+# so any appreciable reg_alpha zeroes every leaf outright, and gamma duplicates
+# what min_child_weight plus max_depth already enforce.
+reg_alpha            = 0.0
+gamma                = 0.0
+max_bin              = 128   # coarser histogram = fewer spurious split points
+early_stopping_rounds = 100
+
+[xgb]
+# min_child_weight and reg_lambda are in sum-over-leaf units, so their effective
+# strength scales with the training set — as literal constants they are silently
+# inert at this data size. These fractions of total training weight are resolved
+# to absolutes at fit time and logged to each fold's diagnostics JSON.
+min_child_weight_frac = 0.01   # every leaf >= 1% of effective training weight
+reg_lambda_frac       = 0.01   # lambda comparable to leaf size, so shrinkage is real
+
+
+# ── XGBoost, unregularized ───────────────────────────────────────────────────
+# The deliberate foil to [xgb]: same features, same EWMA recency weighting, none
+# of the restraint. Deep trees, every row and column in play, no shrinkage, and
+# no early stopping — so nothing stops it fitting the noise in a signal whose
+# rank IC is ~0.02. If this does not underperform [xgb] out of sample, the
+# regularization above is not doing what it claims.
+[xgb_noreg.params]
+objective         = "reg:squarederror"
+tree_method       = "hist"
+max_depth         = 10
+learning_rate     = 0.1
+n_estimators      = 500
+subsample         = 1.0
+colsample_bytree  = 1.0
+colsample_bylevel = 1.0
+reg_lambda        = 0.0   # XGBoost defaults this to 1; 0 makes "none" literal
+reg_alpha         = 0.0
+gamma             = 0.0
+max_bin           = 256
+# No early_stopping_rounds — stopping early *is* regularization. XGBAlpha
+# already guards for its absence and records a null best_iteration.
+
+[xgb_noreg]
+min_child_weight_frac = 0.0
+reg_lambda_frac       = 0.0
+
+
+# ── SLURM ────────────────────────────────────────────────────────────────────
+# train and backtest are flat arrays over (model x fold) and (model x year), so
+# one config per stage, sized for xgb — the heaviest model.
+[slurm]
+mail_type      = "END,FAIL"
+max_concurrent = 20          # caps simultaneous array tasks (--array=0-N%cap)
+
+[slurm.prepare]
+cpus = 8
+mem  = "128G"
+time = "04:00:00"
+
+[slurm.train]
+cpus = 8
+mem  = "64G"
+time = "08:00:00"
+
+[slurm.backtest]
+cpus = 8
+mem  = "64G"
+time = "04:00:00"
+
+[slurm.summarize]
+cpus = 4
+mem  = "32G"
+time = "01:00:00"
